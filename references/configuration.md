@@ -52,7 +52,9 @@
 
 ## 前置服务
 
-- 豆包多开客户端（内含网关 8788 + 桥接 3219），已打账号池/固定会话/额度和 panelfix 补丁
+- 豆包多开客户端（内含网关 8788 + 桥接 3219），已打账号池/固定会话/额度、panelfix 和**时长键盘驱动**补丁
+  - **时长补丁是 15s 的前提**：原版客户端只有 JS 改值，会一直出 10s。出片前跑 `python scripts/patch_bridge.py check`，必须 `RESULT=OK`；详见 `bridge-rootfix.md` 症状3
+  - 若客户端装在非默认路径，设环境变量 `HGP_ASAR=<path-to-app.asar>` 给 patch_bridge.py
 - 发布助手 Node 应用 5199
 - Python 3 + requests；ffmpeg/ffprobe 在 PATH
 - 宿主提供 `AudioTranscribe` 工具（字幕与文案库口播都靠它）

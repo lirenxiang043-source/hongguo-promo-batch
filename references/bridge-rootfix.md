@@ -71,11 +71,33 @@ const openTrigger = async () => {
 };
 ```
 
-### 症状3：15s 变成 10s
+### 症状3：15s 变成 10s（别人用 skill 一直出 10s 就是这个）
 
-**根因**：JS 改 slider value 无效；豆包时长控件是 `div[role=slider]`，真实值在 `aria-valuenow/aria-valuetext`。
-**修法**：用真实键盘事件驱动——读到滑块 max，目标达最大档时按 `End`，否则 `Home` + N 次 `ArrowRight`。
-面板关闭前（Escape 前）捕获滑块值做校验。出片后 ffprobe 复核，**<14s 告警不要发布**。
+**根因**：gen_one.py 的 `'duration': 15` 只是请求参数；真正切档靠桥接 `app.asar` 里
+`page-composer.js` 的时长驱动代码。豆包时长控件是 `div[role=slider]`，真实值在
+`aria-valuenow/aria-valuetext`，**JS 改 `.value` 无效**：
+- 原版桥接 = JS 改值写法 → 滑块停在豆包默认 **10s**
+- 打过补丁 = 键盘驱动（读 max → `End` 到最大档 → Escape 前校验）→ 稳定 **15s**
+
+这个补丁在**本机客户端**里，不在 skill 脚本里——所以只把 skill 发给别人，
+他们用原版桥接就会每条都出 10s。
+
+**自检（出片前必做）**：
+```bash
+python scripts/patch_bridge.py check     # RESULT=OK 才能批量出片
+python scripts/patch_bridge.py doctor    # 针对本机的一句话建议
+```
+脚本自动发现 asar（环境变量 HGP_ASAR / 常见路径 / 有限深度搜索），检测三种状态：
+- `KEYBOARD` / `RESULT=OK`：键盘驱动版，能出 15s ✓
+- `JSSET` / `RESULT=NEED_PATCH`：JS 改值版，10s 根因 → `python scripts/patch_bridge.py apply` → 重启客户端 → 重 check
+- `UNKNOWN`/`NO_ASAR`：版本无法自动修，改用内置键盘驱动补丁的豆包多开客户端
+
+**打补丁**：`patch_bridge.py apply` 用等长替换（压缩注释腾字节，保持 asar 长度/偏移不变），
+自动备份为 `app.asar.bak_before_patch_bridge`，`revert` 可还原。**apply 后必须重启客户端**。
+等长是硬要求——历史上直接重新打包 asar 导致客户端起不来，切勿用 repack 替代。
+
+**兜底硬拦截**：即使没打补丁，`gen_one.py` 出片后 ffprobe `<14s` 会删残片 + 换号重出
+（退出码 3），10s 片不会流入发布。这是本地逻辑，不依赖客户端版本。
 
 ### 症状4：页面一直弹首页 / 抓到旧视频
 

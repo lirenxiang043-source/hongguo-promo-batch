@@ -19,6 +19,28 @@ agent_created: true
 
 脚本顶部有机器特定的绝对路径，首次运行前先按 `references/configuration.md` 适配。
 
+## ⚠️ 出片前必做：桥接时长自检（否则一直出 10s）
+
+**这是本 skill 最容易踩的坑，务必先看。** gen_one.py 写 `'duration': 15` 只是"想要 15s"，
+真正把豆包滑块推到 15s 靠的是桥接客户端 `app.asar` 里的键盘驱动代码（读滑块 max →
+按 End 到最大档 → 面板关闭前校验）。豆包时长控件是 `div[role=slider]`，JS 改 `.value` 无效：
+
+- **桥接是原版/旧版**（JS 改值写法）→ 滑块停在默认 **10s**，就是你看到的"一直生成 10s"
+- **桥接打过补丁**（键盘驱动）→ 稳定出 15s
+
+任何批量出片**之前**，先跑自检：
+
+```bash
+python scripts/patch_bridge.py check     # RESULT=OK 才能批量出片
+```
+
+- `RESULT=OK`：桥接支持 15s，正常跑。
+- `RESULT=NEED_PATCH`：这就是 10s 根因。跑 `python scripts/patch_bridge.py apply` → 重启豆包多开客户端 → 重跑 check。
+- `RESULT=UNKNOWN` / `NO_ASAR`：客户端版本无法自动修，改用内置键盘驱动补丁的豆包多开客户端。
+
+`python scripts/patch_bridge.py doctor` 给出针对本机的一句话建议。打补丁细节见 `references/bridge-rootfix.md`。
+即使没打补丁，`gen_one.py` 的时长硬拦截也会把 <14s 的片判失败并换号重出，10s 片不会流入发布。
+
 ## 决策树（先判用户需求属于哪一段）
 
 | 用户说 | 走哪段 |
@@ -27,7 +49,7 @@ agent_created: true
 | "文案入库吗 / 口播原版 / 迭代画面 / 生十张" | 阶段 B（4→5） |
 | "用这几张画面+这段口播生视频 / 跑 N 条 / 一条一条来" | 阶段 C（6→7→8） |
 | "发布 / 发到某账号" | 阶段 9 |
-| 报"未找到时长滑块 / 连续生成两个 / 弹首页 / 10s不是15s" | 先读 `references/bridge-rootfix.md` |
+| 报"未找到时长滑块 / 连续生成两个 / 弹首页 / 10s不是15s" | 先跑 `python scripts/patch_bridge.py check`，再读 `references/bridge-rootfix.md` |
 
 ## 阶段 A｜精准抓取与口令清单
 
@@ -99,6 +121,13 @@ HTML 复制按钮用事件绑定 + `execCommand` 兜底，不要把 JSON 内联�
 
 ## 阶段 C｜批量生视频与剪辑（本次核心工程）
 
+### C0 桥接自检（强制前置）
+```bash
+python scripts/patch_bridge.py check
+```
+必须是 `RESULT=OK` 才继续。`NEED_PATCH` 就 `apply` + 重启客户端 + 重 check。
+没有这一步，别人用原版桥接会每一条都出 10s（详见文首"出片前必做"）。
+
 ### C1 批量脚本
 基于 `scripts/batch_l13.py` / `batch_b1.py`：一条一条**严格串行**（生视频→字幕→标黄→渲染），
 已完成（raw+成片存在）自动跳过。口播全文常量 `ORAL`，所有条字节级一致。
@@ -114,7 +143,7 @@ python batch_b1.py --gen-only / --render-only
    - 没有它时：`resolve_account(preferred)` 忽略 tried，同一账号会连试7次，把窗口页面搞劣化、账号搞进 cooling。
    - batch 的 `gen()` 调用必须传第6个参数 `1`。
 2. **`awaiting_confirmation` 自动确认**：每个任务只确认一次，避免卡在参数确认卡。
-3. 出片后 ffprobe 核对时长，**<14s 告警**（档位没切到15s，此片不要发布）。
+3. 出片后 ffprobe 核对时长，**<14s 硬拦截**：删残片 + 换号重出（退出码 3），10s 片绝不流入发布。
 
 ### C3 账号池规则（硬性）
 - 选账号按 **1→7 顺序**，每账号每天**最多4条**视频，满了自动跳下一个；**图片不占额度**。
@@ -162,6 +191,7 @@ python batch_b1.py --gen-only / --render-only
 | `references/libraries.md` | 阶段 B 文案库/画面库构建与坑 |
 | `references/bridge-rootfix.md` | 阶段 C 报错根治：补丁、打包、重启、额度 |
 | `references/batch-workflow.md` | 阶段 C 批量串行脚本细节与 QC 配方 |
+| `scripts/patch_bridge.py` | 出片前必跑：`check` 自检桥接时长能力，`apply` 打补丁，`doctor` 给建议 |
 | `scripts/` | 全部可复用脚本 |
 
 ## 交付规范

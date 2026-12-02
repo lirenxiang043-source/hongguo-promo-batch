@@ -197,7 +197,9 @@ def main():
             dst = RAW / ('raw_%s.mp4' % tag)
             shutil.copy2(src, dst)
             emit('SAVED %s size=%d' % (dst.name, dst.stat().st_size))
-            # 时长兜底核对：桥接层档位可能没切过去导致默认 10s，出片后必须核对。
+            # 时长硬拦截：桥接层档位没切过去会停在默认 10s。
+            # 10s 片一律判本次失败（删残片 + 换号重出），绝不允许流入发布。
+            # 这层在本地生效，不依赖客户端版本——即使没打 asar 补丁也能挡住 10s。
             try:
                 out = subprocess.run(
                     ['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
@@ -206,10 +208,18 @@ def main():
                 dur = float(out.stdout.strip())
                 emit('FFPROBE duration=%.2fs' % dur)
                 if dur < 14:
-                    emit('WARN 时长仅 %.2fs（<14s），豆包档位很可能没切到15s；此片不要直接发布，需重出。' % dur)
-                    print('DURATION_WARN=%.2f' % dur, flush=True)
-            except Exception as e:
-                emit('FFPROBE 读取时长失败（不影响出片）: %s' % e)
+                    emit('REJECT 时长仅 %.2fs（<14s）：桥接时长档位没切到15s。删残片并换号重出。' % dur)
+                    try:
+                        dst.unlink()
+                    except Exception:
+                        pass
+                    print('DURATION_REJECT=%.2f' % dur, flush=True)
+                    if single:
+                        sys.exit(3)   # 3=时长不合格，batch 层据此换号重出
+                    time.sleep(8)
+                    continue
+            except (ValueError, subprocess.TimeoutExpired) as e:
+                emit('FFPROBE 无法读取时长（%s）：信任出片并放行，由后续 QC 复核。' % e)
             print('VIDEO_PATH=%s' % dst, flush=True)
             return
         except SubmittedButUnconfirmed as e:
